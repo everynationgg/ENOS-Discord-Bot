@@ -120,23 +120,30 @@ async function generateTriviaQuestion(topic, recentQuestions = []) {
  * @returns {Promise<{ question: string, correct_answer: string, incorrect_answers: string[] }>}
  */
 async function requestTriviaFromGemini(topic, angle, avoidList) {
-  const prompt = `You are a precision trivia author. Generate a challenging, 100% FACTUALLY ACCURATE multiple-choice trivia question.
+  const prompt = `You are a precision trivia author for an enthusiastic gaming community. Generate a challenging, 100% FACTUALLY ACCURATE multiple-choice trivia question.
 If a topic is provided, it must strictly be about that topic (lore, gameplay mechanics, official release history). Otherwise, it should be about general gaming, pop culture, or tech.
 Topic: ${topic || 'Random general gaming, pop culture, or tech knowledge'}
 Focus this question on: ${angle}
 Request ID (ignore, for uniqueness): ${Date.now()}-${Math.random().toString(36).slice(2, 8)}
 ${avoidList ? `\nNEVER REPEAT: The following questions were already asked. Your question must test a COMPLETELY DIFFERENT fact with a DIFFERENT correct answer. Do not rephrase any of these:\n${avoidList}\n` : ''}
+DIFFICULTY TARGET: Hard / Enthusiast tier.
+- STRICTLY AVOID elementary / surface-level questions (e.g. main character names, box-art mascots, general release years, obvious starter choices).
+- TARGET deep-cut knowledge: specific sub-factions, obscure companion/NPC quests, exact mechanic interactions, unique item or weapon crafting/drop sources, or patch nuances that a dedicated enthusiast would know.
+- Keep answer choices concise (names, items, stats, or short phrases, under 15 words each).
+
 CRITICAL FACT-CHECKING RULES:
-1. FACTUAL ACCURACY IS MANDATORY: Every fact, name, ability, mechanic, and number in the question and answers must be 100% verifiably true in official game releases, patch notes, or lore.
-2. NEVER MIX OR CONFLATE MECHANICS: Do not combine one character's/game's ability name with another character's mechanic (e.g. do NOT mix Sion's Cannibalism with Twisted Fate's map vision).
-3. The "correct_answer" must be the exact, official canonical in-game name or lore term (never invent approximate, plausible-sounding placeholder names).
-4. The 3 "incorrect_answers" must be distinctly wrong and must NOT accidentally contain the real canonical answer while a fabricated name is chosen as correct.
-5. Double-check your question before outputting to ensure no false premises exist.
+1. ANCHOR FIRST: You must choose the exact, official canonical entity, item, mechanic, or lore fact as your "canonical_anchor" FIRST before drafting the question.
+2. FACTUAL ACCURACY IS MANDATORY: Every fact, name, ability, mechanic, and number in the question and answers must be 100% verifiably true in official game releases, patch notes, or lore.
+3. NEVER MIX OR CONFLATE MECHANICS: Do not combine one character's/game's ability name with another character's mechanic.
+4. The "correct_answer" must strictly match the "canonical_anchor" (never invent approximate, plausible-sounding placeholder names).
+5. The 3 "incorrect_answers" must be distinctly wrong and must NOT accidentally contain the real canonical answer or another valid answer.
+6. Double-check your question before outputting to ensure no false premises exist.
 
 Respond ONLY with a JSON object containing these exact keys:
 {
-  "question": "The fact-checked question text",
-  "correct_answer": "The indisputably correct answer",
+  "canonical_anchor": "The exact, official canonical in-game entity, lore name, or verified mechanic",
+  "question": "The challenging question text testing this anchor",
+  "correct_answer": "Must strictly match the canonical_anchor",
   "incorrect_answers": ["wrong answer 1", "wrong answer 2", "wrong answer 3"]
 }`;
 
@@ -148,7 +155,7 @@ Respond ONLY with a JSON object containing these exact keys:
       const model = genAI.getGenerativeModel({
         model: modelName,
         generationConfig: {
-          temperature: 0.35,
+          temperature: 0.7,
           responseMimeType: 'application/json',
         },
       });
@@ -164,7 +171,11 @@ Respond ONLY with a JSON object containing these exact keys:
         parsed.incorrect_answers.length === 3 &&
         !parsed.incorrect_answers.includes(parsed.correct_answer)
       ) {
-        return parsed;
+        return {
+          question: parsed.question,
+          correct_answer: parsed.correct_answer,
+          incorrect_answers: parsed.incorrect_answers,
+        };
       }
     } catch (err) {
       logger.warn(`[TRIVIA] Model ${modelName} failed or quota exceeded: ${err.message}. Trying next fallback...`);
