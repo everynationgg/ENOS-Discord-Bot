@@ -129,8 +129,8 @@ ${avoidList ? `\nNEVER REPEAT: The following questions were already asked. Your 
 CRITICAL FACT-CHECKING RULES:
 1. FACTUAL ACCURACY IS MANDATORY: Every fact, name, ability, mechanic, and number in the question and answers must be 100% verifiably true in official game releases, patch notes, or lore.
 2. NEVER MIX OR CONFLATE MECHANICS: Do not combine one character's/game's ability name with another character's mechanic (e.g. do NOT mix Sion's Cannibalism with Twisted Fate's map vision).
-3. The "correct_answer" must be indisputably correct.
-4. The 3 "incorrect_answers" must be distinctly wrong and not accidentally also correct or ambiguous.
+3. The "correct_answer" must be the exact, official canonical in-game name or lore term (never invent approximate, plausible-sounding placeholder names).
+4. The 3 "incorrect_answers" must be distinctly wrong and must NOT accidentally contain the real canonical answer while a fabricated name is chosen as correct.
 5. Double-check your question before outputting to ensure no false premises exist.
 
 Respond ONLY with a JSON object containing these exact keys:
@@ -148,7 +148,7 @@ Respond ONLY with a JSON object containing these exact keys:
       const model = genAI.getGenerativeModel({
         model: modelName,
         generationConfig: {
-          temperature: 0.8,
+          temperature: 0.35,
           responseMimeType: 'application/json',
         },
       });
