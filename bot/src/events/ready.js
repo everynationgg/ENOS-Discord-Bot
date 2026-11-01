@@ -56,5 +56,13 @@ module.exports = {
     } catch (tvErr) {
       logger.error('[READY] Failed to initialize temp voice cleanup:', tvErr.message);
     }
+
+    // Initialize automated invite link tracker (Option 3 Hybrid)
+    try {
+      const { initInviteTracker } = require('../modules/gaming/recruitment');
+      await initInviteTracker(client);
+    } catch (iErr) {
+      logger.error('[READY] Failed to initialize invite tracker:', iErr.message);
+    }
   },
 };

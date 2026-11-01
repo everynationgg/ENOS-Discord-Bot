@@ -3,6 +3,8 @@ const logger = require('../lib/logger');
 const {
   handleVerifyButton,
   handleDiscoverySelect,
+  handleInviterSelect,
+  handleInviterSkip,
   handleGameBranchSelect,
   handleBirthMonthSelect,
   handleBirthDayGroupSelect,
@@ -105,6 +107,9 @@ module.exports = {
         }
         if (interaction.customId === 'verify_birthday_skip') {
           return await handleBirthdaySkip(interaction);
+        }
+        if (interaction.customId === 'verify_inviter_skip') {
+          return await handleInviterSkip(interaction);
         }
         if (interaction.customId === 'helpdesk_start') {
           const { handleHelpDeskStart } = require('../modules/moderation/helpdesk');
@@ -233,6 +238,9 @@ module.exports = {
         if (interaction.customId.startsWith('tempvoice_invite:')) {
           const { handleTempVoiceInviteSelect } = require('../modules/social/tempVoice');
           return await handleTempVoiceInviteSelect(interaction);
+        }
+        if (interaction.customId === 'verify_inviter_select') {
+          return await handleInviterSelect(interaction);
         }
         return;
       }

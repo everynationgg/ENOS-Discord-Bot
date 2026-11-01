@@ -1,6 +1,7 @@
 const { Events } = require('discord.js');
 const { postLandingMessage } = require('../modules/moderation/gatekeeper');
 const { getFeatureConfig } = require('../lib/supabase');
+const { trackMemberJoin } = require('../modules/gaming/recruitment');
 const logger = require('../lib/logger');
 
 module.exports = {
@@ -11,6 +12,9 @@ module.exports = {
    */
   async execute(member, client) {
     if (member.user.bot) return;
+
+    // Automated Invite Link Tracking (Option 3 Hybrid)
+    await trackMemberJoin(member).catch(() => {});
 
     const guildId = member.guild.id;
     const featureConfig = await getFeatureConfig(guildId, 'gatekeeper');

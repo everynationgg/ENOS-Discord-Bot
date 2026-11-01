@@ -629,6 +629,72 @@ async function postMasterAchievementCard(client, guildId, channelId) {
   return true;
 }
 
+// ─── Option 3 Hybrid: Automated Discord Invite Link Tracking ──────────────────
+const guildInvitesCache = new Map(); // guildId -> Map(code, uses)
+const memberTrackedInviter = new Map(); // `${guildId}:${userId}` -> { inviterId, timestamp }
+const INVITE_TRACK_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+/**
+ * Initializes the invite link cache for all guilds on bot startup
+ * @param {import('discord.js').Client} client
+ */
+async function initInviteTracker(client) {
+  for (const guild of client.guilds.cache.values()) {
+    try {
+      const invites = await guild.invites.fetch().catch(() => null);
+      if (invites) {
+        guildInvitesCache.set(guild.id, new Map(invites.map((i) => [i.code, i.uses || 0])));
+        logger.info(`[INVITE TRACKER] Cached ${invites.size} invites for guild ${guild.name} (${guild.id})`);
+      }
+    } catch (err) {
+      logger.warn(`[INVITE TRACKER] Could not fetch invites for guild ${guild.id}: ${err.message}`);
+    }
+  }
+}
+
+/**
+ * Called on GuildMemberAdd to identify which invite link was incremented
+ * @param {import('discord.js').GuildMember} member
+ */
+async function trackMemberJoin(member) {
+  try {
+    const guild = member.guild;
+    const cached = guildInvitesCache.get(guild.id);
+    const currentInvites = await guild.invites.fetch().catch(() => null);
+    if (!currentInvites) return;
+
+    if (cached) {
+      const usedInvite = currentInvites.find((i) => (i.uses || 0) > (cached.get(i.code) || 0));
+      if (usedInvite && usedInvite.inviter && usedInvite.inviter.id !== member.id) {
+        memberTrackedInviter.set(`${guild.id}:${member.id}`, {
+          inviterId: usedInvite.inviter.id,
+          timestamp: Date.now(),
+        });
+        logger.info(`[INVITE TRACKER] Detected invite ${usedInvite.code} (by ${usedInvite.inviter.tag}) used by ${member.user.tag}`);
+      }
+    }
+
+    guildInvitesCache.set(guild.id, new Map(currentInvites.map((i) => [i.code, i.uses || 0])));
+  } catch (err) {
+    logger.warn(`[INVITE TRACKER] Error tracking member join for ${member.id}:`, err.message);
+  }
+}
+
+/**
+ * Retrieves and consumes any automated tracked inviter for a member
+ * @param {string} guildId
+ * @param {string} memberId
+ * @returns {string|null}
+ */
+function getTrackedMemberInviter(guildId, memberId) {
+  const key = `${guildId}:${memberId}`;
+  const entry = memberTrackedInviter.get(key);
+  if (!entry) return null;
+  memberTrackedInviter.delete(key);
+  if (Date.now() - entry.timestamp > INVITE_TRACK_TTL_MS) return null;
+  return entry.inviterId;
+}
+
 module.exports = {
   recordMemberInvite,
   checkAndUpgradeUserTiers,
@@ -637,4 +703,7 @@ module.exports = {
   handleRecruitmentInteraction,
   postMasterAchievementCard,
   generateMasterAchievementCard,
+  initInviteTracker,
+  trackMemberJoin,
+  getTrackedMemberInviter,
 };
