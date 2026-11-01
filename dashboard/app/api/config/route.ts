@@ -240,15 +240,17 @@ export async function POST(req: NextRequest) {
           .maybeSingle();
 
         if (existing) {
-          if (maxHp && !existing.is_defeated) {
-            updatePayload.max_hp = Number(maxHp);
-            const existingDamage = Math.max(0, Number(existing.max_hp || 0) - Number(existing.current_hp || 0));
-            updatePayload.current_hp = Math.max(1, Number(maxHp) - existingDamage);
+          if (!existing.is_defeated) {
+            if (maxHp) {
+              updatePayload.max_hp = Number(maxHp);
+              const existingDamage = Math.max(0, Number(existing.max_hp || 0) - Number(existing.current_hp || 0));
+              updatePayload.current_hp = Math.max(1, Number(maxHp) - existingDamage);
+            }
+            await supabaseAdmin
+              .from('boss_seasons')
+              .update(updatePayload)
+              .eq('id', existing.id);
           }
-          await supabaseAdmin
-            .from('boss_seasons')
-            .update(updatePayload)
-            .eq('id', existing.id);
         } else {
           // If pre-staged boss config exists, deploy staged settings instead of old active settings
           const staged = config?.staged_boss_config;

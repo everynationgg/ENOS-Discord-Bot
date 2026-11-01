@@ -80,7 +80,10 @@ async function buildPublicBossEmbedPayload(guildId) {
     .eq('feature_key', 'weekly_boss')
     .maybeSingle();
 
-  const liveMatchesActive = (featureRow?.config?.override_name || featureRow?.config?.boss_name) === boss.boss_name;
+  const liveName = featureRow?.config?.override_name || featureRow?.config?.boss_name;
+  const liveMatchesActive = Boolean(
+    liveName && (liveName === boss.boss_name || (boss.is_overkill && boss.boss_name?.includes(liveName)))
+  );
   const liveBg = liveMatchesActive ? featureRow?.config?.custom_bg_url : null;
   const liveImg = liveMatchesActive ? featureRow?.config?.custom_image_url : null;
 
@@ -227,7 +230,10 @@ async function buildPersonalCombatPayload(guildId, userId, combatResult = null) 
     .eq('feature_key', 'weekly_boss')
     .maybeSingle();
 
-  const liveMatchesActive2 = (featureRow?.config?.override_name || featureRow?.config?.boss_name) === boss.boss_name;
+  const liveName2 = featureRow?.config?.override_name || featureRow?.config?.boss_name;
+  const liveMatchesActive2 = Boolean(
+    liveName2 && (liveName2 === boss.boss_name || (boss.is_overkill && boss.boss_name?.includes(liveName2)))
+  );
   const liveBg2 = liveMatchesActive2 ? featureRow?.config?.custom_bg_url : null;
   const liveImg2 = liveMatchesActive2 ? featureRow?.config?.custom_image_url : null;
 
@@ -408,12 +414,15 @@ module.exports = {
 
         await supabase
           .from('guild_config')
-          .upsert({
-            guild_id: interaction.guild.id,
-            feature_key: 'weekly_boss',
-            config: updatedConfig,
-            updated_at: new Date().toISOString(),
-          });
+          .upsert(
+            {
+              guild_id: interaction.guild.id,
+              feature_key: 'weekly_boss',
+              config: updatedConfig,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'guild_id,feature_key' }
+          );
         clearFeatureConfigCache(interaction.guild.id, 'weekly_boss');
       } catch (e) {}
 
@@ -656,12 +665,15 @@ module.exports = {
 
               // Save the found messageId so subsequent updates are instant
               if (!messageId && publicMsg.id) {
-                await supabase.from('guild_config').upsert({
-                  guild_id: guildId,
-                  feature_key: 'weekly_boss',
-                  config: { ...(featureRow?.config || {}), last_message_id: publicMsg.id, last_channel_id: channelId },
-                  updated_at: new Date().toISOString(),
-                });
+                await supabase.from('guild_config').upsert(
+                  {
+                    guild_id: guildId,
+                    feature_key: 'weekly_boss',
+                    config: { ...(featureRow?.config || {}), last_message_id: publicMsg.id, last_channel_id: channelId },
+                    updated_at: new Date().toISOString(),
+                  },
+                  { onConflict: 'guild_id,feature_key' }
+                );
                 clearFeatureConfigCache(guildId, 'weekly_boss');
               }
             }

@@ -225,8 +225,8 @@ async function getOrCreateActiveBoss(guildId) {
       const sTitle = stagedConfig.boss_title || activeBoss.boss_title;
       const sLore = stagedConfig.lore || activeBoss.lore;
       const sHp = Number(stagedConfig.max_hp || stagedConfig.override_hp || activeBoss.max_hp);
-      const sImg = stagedConfig.custom_image_url || activeBoss.custom_image_url;
-      const sBg = stagedConfig.custom_bg_url || activeBoss.custom_bg_url;
+      const sImg = stagedConfig.custom_image_url || null;
+      const sBg = stagedConfig.custom_bg_url || null;
 
       const existingDamage = Math.max(0, Number(activeBoss.max_hp) - Number(activeBoss.current_hp));
       const targetCurrentHp = Math.max(1, sHp - existingDamage);
@@ -250,12 +250,20 @@ async function getOrCreateActiveBoss(guildId) {
       // Promote into active config and clear staged_boss_config
       const updatedConfig = { ...(featureRow?.config || {}) };
       if (stagedConfig.game_name) updatedConfig.game_name = stagedConfig.game_name;
-      if (sName) updatedConfig.override_name = sName;
+      if (sName) {
+        updatedConfig.override_name = sName;
+        updatedConfig.boss_name = sName;
+      }
       if (sTitle) updatedConfig.boss_title = sTitle;
       if (sLore) updatedConfig.lore = sLore;
       if (sHp) updatedConfig.override_hp = sHp;
-      if (sImg) updatedConfig.custom_image_url = sImg;
-      if (sBg) updatedConfig.custom_bg_url = sBg;
+      updatedConfig.custom_image_url = sImg;
+      updatedConfig.custom_bg_url = sBg;
+      if (stagedConfig.victory_image_url) updatedConfig.victory_image_url = stagedConfig.victory_image_url;
+      if (stagedConfig.loss_image_url) updatedConfig.loss_image_url = stagedConfig.loss_image_url;
+      if (stagedConfig.mom_image_url) updatedConfig.mom_image_url = stagedConfig.mom_image_url;
+      if (stagedConfig.dad_image_url) updatedConfig.dad_image_url = stagedConfig.dad_image_url;
+      if (stagedConfig.kid_image_url) updatedConfig.kid_image_url = stagedConfig.kid_image_url;
       delete updatedConfig.staged_boss_config;
 
       await supabase.from('guild_config').update({
@@ -384,12 +392,15 @@ async function getOrCreateActiveBoss(guildId) {
     finalLore = stagedConfig.lore || (await generateGlitchBossLore()).lore;
     finalMaxHp = Number(stagedConfig.max_hp || stagedConfig.override_hp || bossHp);
     finalCustomImageUrl = stagedConfig.custom_image_url || null;
-    finalBgUrl = stagedConfig.custom_bg_url || featureRow?.config?.custom_bg_url || null;
+    finalBgUrl = stagedConfig.custom_bg_url || null;
 
     // Clear staged_boss_config so it doesn't re-trigger, and promote staged artwork & fields to active config
     const updatedConfig = { ...(featureRow?.config || {}) };
     if (stagedConfig.game_name) updatedConfig.game_name = stagedConfig.game_name;
-    if (sName) updatedConfig.override_name = sName;
+    if (sName) {
+      updatedConfig.override_name = sName;
+      updatedConfig.boss_name = sName;
+    }
     if (stagedConfig.boss_title) updatedConfig.boss_title = stagedConfig.boss_title;
     if (stagedConfig.lore) updatedConfig.lore = stagedConfig.lore;
     if (stagedConfig.override_hp || stagedConfig.max_hp) updatedConfig.override_hp = finalMaxHp;
@@ -402,12 +413,16 @@ async function getOrCreateActiveBoss(guildId) {
     if (stagedConfig.kid_image_url) updatedConfig.kid_image_url = stagedConfig.kid_image_url;
 
     delete updatedConfig.staged_boss_config;
-    await supabase.from('guild_config').upsert({
-      guild_id: guildId,
-      feature_key: 'weekly_boss',
-      config: updatedConfig,
-      updated_at: new Date().toISOString(),
-    });
+    await supabase.from('guild_config').upsert(
+      {
+        guild_id: guildId,
+        feature_key: 'weekly_boss',
+        config: updatedConfig,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'guild_id,feature_key' }
+    );
+    clearFeatureConfigCache(guildId, 'weekly_boss');
     logger.info(`[BOSS] Deployed pre-staged weekly boss for week ${currentWeek}: ${finalBossName}`);
   } else {
     // ─── Case B: Automatic Rotation Fallback from Historical Pool ─────────────
@@ -432,12 +447,16 @@ async function getOrCreateActiveBoss(guildId) {
     };
     delete updatedConfig.staged_boss_config;
 
-    await supabase.from('guild_config').upsert({
-      guild_id: guildId,
-      feature_key: 'weekly_boss',
-      config: updatedConfig,
-      updated_at: new Date().toISOString(),
-    });
+    await supabase.from('guild_config').upsert(
+      {
+        guild_id: guildId,
+        feature_key: 'weekly_boss',
+        config: updatedConfig,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'guild_id,feature_key' }
+    );
+    clearFeatureConfigCache(guildId, 'weekly_boss');
     logger.info(`[BOSS] Deployed rotated historical boss fallback for week ${currentWeek}: ${finalBossName}`);
   }
 
@@ -1052,6 +1071,7 @@ async function triggerOverkillRevival(guildId, boss) {
       is_overkill: true,
       is_defeated: false,
       custom_image_url: boss.custom_image_url || null,
+      custom_bg_url: boss.custom_bg_url || null,
       mom_buff: false,
       dad_debuff: false,
       last_action: '⚡ OVERKILL MODE ACTIVATED! Emergency Backup System online.',
@@ -1266,12 +1286,22 @@ async function spawnAndAnnounceWeeklyBoss(client, guildId, { forceNewPost = fals
       // Post the fresh card
       const newMsg = await channel.send(payload);
       if (newMsg?.id) {
-        await supabase.from('guild_config').upsert({
-          guild_id: guildId,
-          feature_key: 'weekly_boss',
-          config: { ...(featureRow?.config || {}), last_message_id: newMsg.id, last_channel_id: channelId },
-          updated_at: new Date().toISOString(),
-        });
+        const { data: latestRow } = await supabase
+          .from('guild_config')
+          .select('config')
+          .eq('guild_id', guildId)
+          .eq('feature_key', 'weekly_boss')
+          .maybeSingle();
+        await supabase.from('guild_config').upsert(
+          {
+            guild_id: guildId,
+            feature_key: 'weekly_boss',
+            config: { ...(latestRow?.config || featureRow?.config || {}), last_message_id: newMsg.id, last_channel_id: channelId },
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'guild_id,feature_key' }
+        );
+        clearFeatureConfigCache(guildId, 'weekly_boss');
         logger.info(`[BOSS SPAWN] Posted fresh Weekly Boss card for new week in channel ${channelId}`);
       }
     } else {
@@ -1296,12 +1326,21 @@ async function spawnAndAnnounceWeeklyBoss(client, guildId, { forceNewPost = fals
       } else {
         const newMsg = await channel.send(payload);
         if (newMsg?.id) {
-          await supabase.from('guild_config').upsert({
-            guild_id: guildId,
-            feature_key: 'weekly_boss',
-            config: { ...(featureRow?.config || {}), last_message_id: newMsg.id, last_channel_id: channelId },
-            updated_at: new Date().toISOString(),
-          });
+          const { data: latestRow } = await supabase
+            .from('guild_config')
+            .select('config')
+            .eq('guild_id', guildId)
+            .eq('feature_key', 'weekly_boss')
+            .maybeSingle();
+          await supabase.from('guild_config').upsert(
+            {
+              guild_id: guildId,
+              feature_key: 'weekly_boss',
+              config: { ...(latestRow?.config || featureRow?.config || {}), last_message_id: newMsg.id, last_channel_id: channelId },
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'guild_id,feature_key' }
+          );
           clearFeatureConfigCache(guildId, 'weekly_boss');
           logger.info(`[BOSS SPAWN] Posted new Weekly Boss card to channel ${channelId}`);
         }
