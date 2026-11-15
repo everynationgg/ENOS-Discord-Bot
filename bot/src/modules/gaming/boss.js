@@ -700,8 +700,8 @@ async function allocateStatPoint(guildId, userId, statType) {
       }
       updates.stat_crit = (profile.stat_crit || 0) + 1;
     } else if (statType === 'ap_save') {
-      if ((profile.stat_ap_save || 0) >= 15) {
-        return { success: false, message: '❌ AP Conservation is capped at 15 points (+15% max chance).' };
+      if ((profile.stat_ap_save || 0) >= 30) {
+        return { success: false, message: '❌ AP Conservation is capped at 30 points (+30% max chance).' };
       }
       updates.stat_ap_save = (profile.stat_ap_save || 0) + 1;
     } else if (statType === 'xp_boost') {
@@ -771,8 +771,8 @@ async function executeCombatAction(guildId, userId, actionType) {
     };
   }
 
-  // AP Conservation Roll (+1% chance per stat_ap_save point, max 15%)
-  const apSaveChance = Math.min(0.15, (profile.stat_ap_save || 0) * 0.01);
+  // AP Conservation Roll (+1% chance per stat_ap_save point, max 30%)
+  const apSaveChance = Math.min(0.30, (profile.stat_ap_save || 0) * 0.01);
   const apConserved = Math.random() < apSaveChance;
   const actualApDeducted = apConserved ? 0 : apCost;
 
@@ -1004,6 +1004,15 @@ async function executeCombatAction(guildId, userId, actionType) {
 }
 
 /**
+ * Returns effective AP used for slay-point rewards so players who conserve 0 AP via AP Save still get participation credit.
+ */
+function getEffectiveApUsed(playerState) {
+  const rawApUsed = Math.max(0, 5 - (playerState?.ap_remaining ?? 5));
+  if (rawApUsed > 0) return rawApUsed;
+  return (playerState?.total_damage || 0) > 0 ? 5 : 0;
+}
+
+/**
  * Triggers Overkill Mode when the main boss HP reaches 0, awarding 1.5 AP-scaled fixed points to participants.
  */
 async function triggerOverkillRevival(guildId, boss) {
@@ -1026,13 +1035,13 @@ async function triggerOverkillRevival(guildId, boss) {
       .eq('guild_id', guildId)
       .eq('week_identifier', boss.week_identifier);
 
-    const activeParticipants = (participants || []).filter((p) => Math.max(0, 5 - (p.ap_remaining || 0)) > 0);
+    const activeParticipants = (participants || []).filter((p) => getEffectiveApUsed(p) > 0);
     const BATCH_SIZE = 8;
     for (let i = 0; i < activeParticipants.length; i += BATCH_SIZE) {
       const batch = activeParticipants.slice(i, i + BATCH_SIZE);
       await Promise.allSettled(
         batch.map(async (p) => {
-          const apUsed = Math.max(0, 5 - (p.ap_remaining || 0));
+          const apUsed = getEffectiveApUsed(p);
           const slayPoints = Number(((apUsed / 5) * 1.5).toFixed(2));
           await supabase
             .from('boss_player_states')
@@ -1101,13 +1110,13 @@ async function handleOverkillDefeat(guildId, boss) {
       .eq('guild_id', guildId)
       .eq('week_identifier', boss.week_identifier);
 
-    const activeParticipants = (participants || []).filter((p) => Math.max(0, 5 - (p.ap_remaining || 0)) > 0);
+    const activeParticipants = (participants || []).filter((p) => getEffectiveApUsed(p) > 0);
     const BATCH_SIZE = 8;
     for (let i = 0; i < activeParticipants.length; i += BATCH_SIZE) {
       const batch = activeParticipants.slice(i, i + BATCH_SIZE);
       await Promise.allSettled(
         batch.map(async (p) => {
-          const apUsed = Math.max(0, 5 - (p.ap_remaining || 0));
+          const apUsed = getEffectiveApUsed(p);
           const overkillPoints = Number(((apUsed / 5) * 2.5).toFixed(2));
           const prevPoints = Number(p.weekly_points || 0);
           const delta = Math.max(0, overkillPoints - prevPoints);
@@ -1366,6 +1375,7 @@ module.exports = {
   allocateStatPoint,
   executeCombatAction,
   executeBossAction: executeCombatAction,
+  getEffectiveApUsed,
   generateGlitchBossLore,
   concludeWeeklyBossBattle,
   spawnAndAnnounceWeeklyBoss,

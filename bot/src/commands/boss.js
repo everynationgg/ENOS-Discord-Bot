@@ -15,6 +15,7 @@ const {
   setPlayerClass,
   allocateStatPoint,
   executeCombatAction,
+  getEffectiveApUsed,
   getWeekIdentifier,
 } = require('../modules/gaming/boss');
 const { renderBossImage, resolveDirectImageUrl: resolveImageUrl } = require('../modules/gaming/bossCanvas');
@@ -281,18 +282,27 @@ async function buildPersonalCombatPayload(guildId, userId, combatResult = null) 
   const filledBlocks = Math.round(hpPct / 10);
   const hpBar = '🟩'.repeat(filledBlocks) + '⬛'.repeat(10 - filledBlocks);
 
+  let apConservedBanner = '';
+  if (combatResult?.apConserved) {
+    apConservedBanner =
+      `⚡ **AP SAVED! (0 AP SPENT!)**\n` +
+      `> Your **${combatResult.skillName}** dealt **${combatResult.damageDealt.toLocaleString()} DMG** (**+${combatResult.xpEarned} XP**) without spending any AP — **you can attack again for free!**\n\n`;
+  }
+
   let levelUpBanner = '';
   if (combatResult?.leveledUp) {
     levelUpBanner = `🎉 **LEVEL UP! You reached Level ${combatResult.newLevel}!** (+1 Stat Point earned! Click **My Stats** to allocate it)\n\n`;
   }
 
-  const apUsed = Math.max(0, 5 - (playerState.ap_remaining || 0));
+  const apUsed = getEffectiveApUsed(playerState);
   const maxSlayPoints = boss.is_overkill ? 2.5 : 1.5;
   const projectedPoints = Number(((apUsed / 5) * maxSlayPoints).toFixed(2));
 
   const apRemaining = playerState.ap_remaining ?? 0;
   let apStatusText = `⚡ **Your AP Remaining**: \`${apRemaining}/5 AP\` ${playerState.is_locked ? '*(Class locked for week)*' : '*(Can swap class)*'}`;
-  if (apRemaining >= 5) {
+  if (apRemaining >= 5 && (combatResult?.apConserved || (playerState.total_damage || 0) > 0)) {
+    apStatusText += `\n⚡ *Free Bonus Strike Ready! Click Attack below to strike the boss again at 0 AP cost!*`;
+  } else if (apRemaining >= 5) {
     apStatusText += `\n💡 *Tip: Click Attack below to strike the boss and spend all 5 AP for full rewards!*`;
   } else if (apRemaining > 0) {
     apStatusText += `\n💡 *Tip: Click Attack below to strike the boss and spend your remaining AP for full rewards!*`;
@@ -301,9 +311,10 @@ async function buildPersonalCombatPayload(guildId, userId, combatResult = null) 
   }
 
   const embed = new EmbedBuilder()
-    .setColor(combatResult?.leveledUp ? 0xfacc15 : (boss.is_overkill ? 0xef4444 : 0x38bdf8))
+    .setColor(combatResult?.leveledUp ? 0xfacc15 : (combatResult?.apConserved ? 0x22c55e : (boss.is_overkill ? 0xef4444 : 0x38bdf8)))
     .setTitle(`🗡️ Personal Arena — ${classTitles[activeClass]}`)
     .setDescription(
+      apConservedBanner +
       levelUpBanner +
       `🎯 **Target**: **${boss.boss_name}**\n` +
       `❤️ **HP Status**: ${hpBar} **${hpPct}%** (\`${Number(boss.current_hp).toLocaleString()} / ${Number(boss.max_hp).toLocaleString()} HP\`)\n` +
@@ -444,7 +455,7 @@ module.exports = {
           `**Attributes & Perks**:\n` +
           `• ⚔️ **Damage Bonus**: \`+${profile.stat_dmg || 0}%\` (${profile.stat_dmg || 0}/35 pts)\n` +
           `• 💥 **Critical Strike**: \`+${profile.stat_crit || 0}%\` (${profile.stat_crit || 0}/35 pts max - 2x DMG chance)\n` +
-          `• ⚡ **AP Conservation**: \`+${profile.stat_ap_save || 0}%\` (${profile.stat_ap_save || 0}/15 pts max - 0 AP chance)\n` +
+          `• ⚡ **AP Conservation**: \`+${profile.stat_ap_save || 0}%\` (${profile.stat_ap_save || 0}/30 pts max - 0 AP chance)\n` +
           `• 📈 **XP Rate Boost**: \`+${profile.stat_xp_boost || 0}%\` (${profile.stat_xp_boost || 0}/10 pts)\n` +
           `• 💰 **Loot Multiplier**: \`+${profile.stat_loot_boost || 0}%\` (${profile.stat_loot_boost || 0}/10 pts)\n\n` +
           `**Active Week Status**: AP \`${playerState.ap_remaining}/5\` | Damage: \`${playerState.total_damage.toLocaleString()} DMG\``
@@ -618,10 +629,21 @@ module.exports = {
         return;
       }
 
-      // Re-render ephemeral combat view (with levelUp state merged inside embed)
+      // Re-render ephemeral combat view (with levelUp / AP Saved state merged inside embed)
       const payload = await buildPersonalCombatPayload(guildId, userId, res);
       await interaction.editReply(payload);
       scheduleEphemeralExpiry(interaction);
+
+      if (res.apConserved && (interaction.deferred || interaction.replied)) {
+        const apToast = await interaction
+          .followUp({
+            content: `⚡ **AP SAVED!** Your **${res.skillName}** dealt **${res.damageDealt.toLocaleString()} DMG** (**+${res.xpEarned} XP**) and spent **0 AP**! You still have **${res.apRemaining}/5 AP** — click **Attack** again for a free extra strike!`,
+            flags: MessageFlags.Ephemeral,
+            fetchReply: true,
+          })
+          .catch(() => null);
+        if (apToast) setTimeout(() => apToast.delete().catch(() => {}), 10000);
+      }
 
       // Update Public Channel Card asynchronously in real-time
       try {
@@ -706,7 +728,7 @@ module.exports = {
           `**Attributes & Perks**:\n` +
           `• ⚔️ **Damage Bonus**: \`+${profile.stat_dmg || 0}%\` (${profile.stat_dmg || 0}/35 pts)\n` +
           `• 💥 **Critical Strike**: \`+${profile.stat_crit || 0}%\` (${profile.stat_crit || 0}/35 pts max - 2x DMG chance)\n` +
-          `• ⚡ **AP Conservation**: \`+${profile.stat_ap_save || 0}%\` (${profile.stat_ap_save || 0}/15 pts max - 0 AP chance)\n` +
+          `• ⚡ **AP Conservation**: \`+${profile.stat_ap_save || 0}%\` (${profile.stat_ap_save || 0}/30 pts max - 0 AP chance)\n` +
           `• 📈 **XP Rate Boost**: \`+${profile.stat_xp_boost || 0}%\` (${profile.stat_xp_boost || 0}/10 pts)\n` +
           `• 💰 **Loot Multiplier**: \`+${profile.stat_loot_boost || 0}%\` (${profile.stat_loot_boost || 0}/10 pts)\n\n` +
           `**Active Week Status**: AP \`${playerState.ap_remaining}/5\` | Damage: \`${playerState.total_damage.toLocaleString()} DMG\``
@@ -746,7 +768,7 @@ module.exports = {
           `**Attributes & Perks**:\n` +
           `• ⚔️ **Damage Bonus**: \`+${profile.stat_dmg || 0}%\` (${profile.stat_dmg || 0}/35 pts)\n` +
           `• 💥 **Critical Strike**: \`+${profile.stat_crit || 0}%\` (${profile.stat_crit || 0}/35 pts max - 2x DMG chance)\n` +
-          `• ⚡ **AP Conservation**: \`+${profile.stat_ap_save || 0}%\` (${profile.stat_ap_save || 0}/15 pts max - 0 AP chance)\n` +
+          `• ⚡ **AP Conservation**: \`+${profile.stat_ap_save || 0}%\` (${profile.stat_ap_save || 0}/30 pts max - 0 AP chance)\n` +
           `• 📈 **XP Rate Boost**: \`+${profile.stat_xp_boost || 0}%\` (${profile.stat_xp_boost || 0}/10 pts)\n` +
           `• 💰 **Loot Multiplier**: \`+${profile.stat_loot_boost || 0}%\` (${profile.stat_loot_boost || 0}/10 pts)\n\n` +
           `**Active Week Status**: AP \`${playerState.ap_remaining}/5\` | Damage: \`${playerState.total_damage.toLocaleString()} DMG\``
