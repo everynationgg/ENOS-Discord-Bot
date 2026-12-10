@@ -5,6 +5,34 @@ import { useEffect, useState, useCallback } from 'react';
 
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
+const MONTH_OPTIONS = [
+  { value: 1, label: 'January', maxDays: 31 },
+  { value: 2, label: 'February', maxDays: 29 },
+  { value: 3, label: 'March', maxDays: 31 },
+  { value: 4, label: 'April', maxDays: 30 },
+  { value: 5, label: 'May', maxDays: 31 },
+  { value: 6, label: 'June', maxDays: 30 },
+  { value: 7, label: 'July', maxDays: 31 },
+  { value: 8, label: 'August', maxDays: 31 },
+  { value: 9, label: 'September', maxDays: 30 },
+  { value: 10, label: 'October', maxDays: 31 },
+  { value: 11, label: 'November', maxDays: 30 },
+  { value: 12, label: 'December', maxDays: 31 },
+] as const;
+
+interface BirthdayQueueItem {
+  id: string;
+  user_id: string;
+  ign?: string | null;
+  target_date: string;
+  scratchpad_text?: string | null;
+  draft_message?: string | null;
+  rough_notes?: string | null;
+  is_approved?: boolean;
+  admin_alert_sent?: boolean;
+  auto_schedule?: boolean;
+}
+
 export default function SocialPage() {
   const [configs, setConfigs] = useState<Record<string, any>>({});
   const [loading, setLoading] = useState(true);
@@ -18,8 +46,21 @@ export default function SocialPage() {
   const [aiPromptFormula, setAiPromptFormula] = useState('');
   
   const [channels, setChannels] = useState<any[]>([]);
-  const [queue, setQueue] = useState<any[]>([]);
+  const [queue, setQueue] = useState<BirthdayQueueItem[]>([]);
   const [queueLoading, setQueueLoading] = useState(true);
+
+  // Manual Birthday & Auto-Schedule form state
+  const [manualUserId, setManualUserId] = useState('');
+  const [manualIgn, setManualIgn] = useState('');
+  const [manualMonth, setManualMonth] = useState<number>(12);
+  const [manualDay, setManualDay] = useState<number>(15);
+  const [manualReleaseTime, setManualReleaseTime] = useState('09:00');
+  const [manualTraits, setManualTraits] = useState('');
+  const [manualWishDraft, setManualWishDraft] = useState('');
+  const [manualAutoSchedule, setManualAutoSchedule] = useState(true);
+  const [manualTransforming, setManualTransforming] = useState(false);
+  const [manualSaveStatus, setManualSaveStatus] = useState<SaveStatus>('idle');
+  const [manualFeedback, setManualFeedback] = useState('');
   
   // Track current edit draft text in scratchpad per queue item ID
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -137,6 +178,7 @@ export default function SocialPage() {
         setBirthdayChannelId(configData.birthday_channel_id || '');
         setLogChannelId(configData.log_channel_id || '');
         setAnnouncementTime(configData.announcement_time || '09:00');
+        setManualReleaseTime(configData.announcement_time || '09:00');
         setAiPromptFormula(configData.ai_prompt_formula || '');
       }
 
@@ -207,6 +249,118 @@ export default function SocialPage() {
     } catch {
       setConfigSaveStatus('error');
       setTimeout(() => setConfigSaveStatus('idle'), 3000);
+    }
+  };
+
+  // Manual Birthday & Auto-Schedule handlers
+  const handleManualMonthChange = (nextMonth: number) => {
+    setManualMonth(nextMonth);
+    const maxDays = MONTH_OPTIONS.find((m) => m.value === nextMonth)?.maxDays ?? 31;
+    if (manualDay > maxDays) {
+      setManualDay(maxDays);
+    }
+  };
+
+  const handleManualTransform = async () => {
+    const cleanId = manualUserId.trim();
+    if (!/^\d{17,20}$/.test(cleanId)) {
+      setManualFeedback('Enter a valid 17–20 digit Discord User ID first to generate an AI wish.');
+      setManualSaveStatus('error');
+      return;
+    }
+
+    setManualTransforming(true);
+    setManualFeedback('');
+    setManualSaveStatus('idle');
+    try {
+      const res = await fetch('/api/social/birthday/transform', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: cleanId,
+          ign: manualIgn.trim() || 'N/A',
+          current_text: manualTraits.trim(),
+          notes: manualTraits.trim(),
+        }),
+      });
+      const data = (await res.json()) as { polished?: string; text?: string; error?: string };
+      const polishedText = data.polished || data.text;
+      if (polishedText) {
+        setManualWishDraft(polishedText);
+      } else {
+        setManualFeedback(data.error || 'AI Transformation failed.');
+        setManualSaveStatus('error');
+      }
+    } catch {
+      setManualFeedback('AI Transformation failed.');
+      setManualSaveStatus('error');
+    } finally {
+      setManualTransforming(false);
+    }
+  };
+
+  const handleManualAddBirthday = async () => {
+    const cleanId = manualUserId.trim();
+    if (!/^\d{17,20}$/.test(cleanId)) {
+      setManualFeedback('Please enter a valid 17–20 digit Discord User ID.');
+      setManualSaveStatus('error');
+      return;
+    }
+
+    const cleanTime = manualReleaseTime.trim();
+    if (cleanTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(cleanTime)) {
+      setManualFeedback('Release time must be in 24h HH:MM format (e.g. 09:00).');
+      setManualSaveStatus('error');
+      return;
+    }
+
+    setManualSaveStatus('saving');
+    setManualFeedback('');
+    try {
+      const res = await fetch('/api/social/birthday/queue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'manual_add',
+          user_id: cleanId,
+          ign: manualIgn.trim(),
+          birth_month: manualMonth,
+          birth_day: manualDay,
+          announcement_time: cleanTime || announcementTime,
+          traits: manualTraits.trim(),
+          draft_message: manualWishDraft.trim(),
+          auto_schedule: manualAutoSchedule,
+        }),
+      });
+
+      const data = (await res.json()) as { error?: string; target_date?: string };
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to schedule birthday');
+      }
+
+      if (cleanTime && cleanTime !== announcementTime) {
+        setAnnouncementTime(cleanTime);
+      }
+
+      setManualUserId('');
+      setManualIgn('');
+      setManualTraits('');
+      setManualWishDraft('');
+      setManualSaveStatus('saved');
+      setManualFeedback(
+        manualAutoSchedule
+          ? `✅ Saved & auto-scheduled for ${data.target_date || 'next birthday'}!`
+          : `✅ Saved birthday to queue for ${data.target_date || 'next birthday'}.`
+      );
+      await loadQueue();
+      setTimeout(() => {
+        setManualSaveStatus('idle');
+        setManualFeedback('');
+      }, 4000);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Failed to save birthday';
+      setManualSaveStatus('error');
+      setManualFeedback(message);
     }
   };
 
@@ -1121,184 +1275,369 @@ export default function SocialPage() {
             <div className="split-layout-detail">
               <div className="feature-instructions">
                 <h3>Birthday Queue Instructions</h3>
-                <p>Review and authorize announcement cards for members celebrating birthdays in the next 3 days.</p>
+                <p>Add member birthdays manually or review upcoming wishes in the queue.</p>
                 <ol>
-                  <li>Type in traits or fun facts inside the <strong>Member Traits</strong> box (e.g. &quot;loves FPS games, plays Valorant, always helpful&quot;).</li>
-                  <li>Click <strong>🤖 Transform with AI</strong> to trigger Google Gemini AI to draft a polished greeting using your custom Prompt Formula.</li>
-                  <li>Click <strong>💾 Save & Approve</strong> to queue the wish. The bot will release it publicly at the configured announcement hour on their birthday.</li>
-                  <li>Use <strong>📣 Send Now</strong> to skip scheduling and post it immediately, or <strong>🗑️ Delete</strong> to clear the queue item.</li>
+                  <li>Enter a member&apos;s <strong>Discord User ID</strong>, optional nickname, and birthday date, then toggle <strong>Auto-Schedule Wish</strong> ON to queue it automatically every year.</li>
+                  <li>Optionally add traits and click <strong>🤖 Transform with AI</strong> to generate a custom greeting with Google Gemini.</li>
+                  <li>For queued cards below, click <strong>🚀 Approve &amp; Schedule</strong> to authorize release at your configured announcement hour.</li>
+                  <li>Use <strong>📣 Send Now</strong> to post immediately, or <strong>🗑️ Dismiss</strong> to skip this year&apos;s occurrence.</li>
                 </ol>
                 <div className="tip-box">
-                  <strong>💡 Daily Processing:</strong><br />
-                  Wishes that are approved will release automatically at the selected post hour on the user&apos;s birthday date.
+                  <strong>💡 Auto-Schedule:</strong><br />
+                  Manually added birthdays sync into the daily queue and post automatically at your configured release hour ({announcementTime || '09:00'}).
                 </div>
               </div>
 
-              <div className="feature-form-card" style={{ padding: '1.5rem' }}>
-                <div style={{ borderBottom: '1px solid var(--border-subtle)', paddingBottom: '0.75rem', marginBottom: '1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div className="feature-form-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+                <div style={{ borderBottom: '1px solid var(--border-subtle)', paddingBottom: '0.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
                   <div>
-                    <h3 style={{ margin: 0 }}>🎂 Upcoming Birthdays Workspace (Next 3 Days)</h3>
-                    <p style={{ margin: '0.25rem 0 0', fontSize: '0.8125rem', color: 'var(--text-muted)' }}>Polish details, transform with AI, and authorize announcements before release.</p>
+                    <h3 style={{ margin: 0 }}>🎂 Birthday Queue Workspace</h3>
+                    <p style={{ margin: '0.25rem 0 0', fontSize: '0.8125rem', color: 'var(--text-muted)' }}>Add birthdays manually, auto-schedule yearly wishes, and review upcoming announcements.</p>
                   </div>
                   <button className="btn btn-secondary btn-sm" onClick={loadQueue}>🔄 Refresh Queue</button>
                 </div>
 
-                {queueLoading ? (
-                  <div style={{ display: 'flex', justifyContent: 'center', padding: '3rem' }}>
-                    <div className="spinner" style={{ width: 28, height: 28 }} />
+                {/* Add Birthday & Auto-Schedule Form Card */}
+                <div style={{ border: '1px solid var(--border-active)', background: 'rgba(139, 92, 246, 0.05)', borderRadius: 'var(--radius-md)', padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <h4 style={{ margin: 0, color: 'var(--text-primary)' }}>➕ Add Birthday &amp; Auto-Schedule</h4>
+                    <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Syncs yearly to member birthdays</span>
                   </div>
-                ) : queue.length === 0 ? (
-                  <div style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-muted)', background: 'rgba(255,255,255,0.02)', borderRadius: 'var(--radius-md)' }}>
-                    🎉 No birthdays coming up in the next 3 days!
-                  </div>
-                ) : (
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1.25rem' }}>
-                    {queue.map((item) => {
-                      const id = item.id;
-                      const isTransforming = transformingIds[id] || false;
-                      const status = cardStatus[id] || 'idle';
-                      const isItemApproved = item.is_approved;
 
-                      return (
-                        <div key={id} style={{ border: isItemApproved ? '1px solid rgba(16,185,129,0.3)' : '1px solid var(--border-subtle)', background: 'rgba(255,255,255,0.01)', borderRadius: 'var(--radius-md)', padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                          
-                          {/* Card Header: User Info & Status Badges */}
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.75rem', flexWrap: 'wrap' }}>
-                            <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', minWidth: '220px', flex: '1 1 auto' }}>
-                              <div style={{ fontSize: '1.5rem', flexShrink: 0 }}>👤</div>
-                              <div>
-                                <div style={{ fontWeight: 600, color: 'var(--text-primary)', wordBreak: 'break-all' }}>
-                                  User Mention: <code style={{ color: 'var(--accent-primary)', fontSize: '0.85rem' }}>&lt;@{item.user_id}&gt;</code>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.85rem' }}>
+                    <div className="form-group" style={{ margin: 0 }}>
+                      <label className="form-label" htmlFor="manual-bday-userid">Discord User ID</label>
+                      <input
+                        id="manual-bday-userid"
+                        className="form-input"
+                        inputMode="numeric"
+                        placeholder="e.g. 284910394857192448"
+                        value={manualUserId}
+                        onChange={(e) => setManualUserId(e.target.value)}
+                        disabled={manualSaveStatus === 'saving'}
+                      />
+                      <span className="form-hint">Right-click user in Discord → Copy User ID</span>
+                    </div>
+
+                    <div className="form-group" style={{ margin: 0 }}>
+                      <label className="form-label" htmlFor="manual-bday-ign">In-Game Name / Nickname (Optional)</label>
+                      <input
+                        id="manual-bday-ign"
+                        className="form-input"
+                        placeholder="e.g. Kaelen_GG"
+                        value={manualIgn}
+                        onChange={(e) => setManualIgn(e.target.value)}
+                        disabled={manualSaveStatus === 'saving'}
+                      />
+                    </div>
+
+                    <div className="form-group" style={{ margin: 0 }}>
+                      <label className="form-label" htmlFor="manual-bday-month">Birthday Date (Month / Day)</label>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 84px', gap: '0.5rem' }}>
+                        <select
+                          id="manual-bday-month"
+                          className="form-select"
+                          value={manualMonth}
+                          onChange={(e) => handleManualMonthChange(Number(e.target.value))}
+                          disabled={manualSaveStatus === 'saving'}
+                          style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', padding: '0.5rem 0.75rem', borderRadius: 'var(--radius-sm)', color: 'var(--text-primary)' }}
+                        >
+                          {MONTH_OPTIONS.map((m) => (
+                            <option key={m.value} value={m.value}>{m.label}</option>
+                          ))}
+                        </select>
+                        <select
+                          id="manual-bday-day"
+                          className="form-select"
+                          aria-label="Birthday Day"
+                          value={manualDay}
+                          onChange={(e) => setManualDay(Number(e.target.value))}
+                          disabled={manualSaveStatus === 'saving'}
+                          style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', padding: '0.5rem 0.75rem', borderRadius: 'var(--radius-sm)', color: 'var(--text-primary)' }}
+                        >
+                          {Array.from(
+                            { length: MONTH_OPTIONS.find((m) => m.value === manualMonth)?.maxDays ?? 31 },
+                            (_, i) => i + 1
+                          ).map((day) => (
+                            <option key={day} value={day}>{day}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="form-group" style={{ margin: 0 }}>
+                      <label className="form-label" htmlFor="manual-bday-time">Release Time (24h Server Time)</label>
+                      <input
+                        id="manual-bday-time"
+                        className="form-input"
+                        placeholder="09:00"
+                        value={manualReleaseTime}
+                        onChange={(e) => setManualReleaseTime(e.target.value)}
+                        disabled={manualSaveStatus === 'saving'}
+                      />
+                      <span className="form-hint">Posts at this hour on their birthday</span>
+                    </div>
+                  </div>
+
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                      <label className="form-label" htmlFor="manual-bday-traits" style={{ margin: 0 }}>
+                        Member Traits / Notes (Optional for AI Wish)
+                      </label>
+                      <button
+                        type="button"
+                        id="manual-bday-transform-btn"
+                        className="btn btn-secondary btn-sm"
+                        onClick={handleManualTransform}
+                        disabled={manualTransforming || manualSaveStatus === 'saving'}
+                        style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                      >
+                        {manualTransforming ? '⏳ Transforming...' : '🤖 Transform with AI'}
+                      </button>
+                    </div>
+                    <textarea
+                      id="manual-bday-traits"
+                      className="form-textarea"
+                      rows={2}
+                      placeholder="e.g. Valorant duelist main, always carries squad nights..."
+                      value={manualTraits}
+                      onChange={(e) => setManualTraits(e.target.value)}
+                      disabled={manualTransforming || manualSaveStatus === 'saving'}
+                      style={{ width: '100%', fontSize: '0.8125rem' }}
+                    />
+                  </div>
+
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label className="form-label" htmlFor="manual-bday-wish">Birthday Wish Preview (Optional)</label>
+                    <textarea
+                      id="manual-bday-wish"
+                      className="form-textarea"
+                      rows={2}
+                      placeholder="Click 'Transform with AI' or write a custom greeting (leave blank for default birthday wish)..."
+                      value={manualWishDraft}
+                      onChange={(e) => setManualWishDraft(e.target.value)}
+                      disabled={manualTransforming || manualSaveStatus === 'saving'}
+                      style={{ width: '100%', fontSize: '0.8125rem' }}
+                    />
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', paddingTop: '0.35rem', borderTop: '1px solid var(--border-subtle)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                      <label className="toggle" id="toggle-manual-auto-schedule">
+                        <input
+                          type="checkbox"
+                          checked={manualAutoSchedule}
+                          onChange={(e) => setManualAutoSchedule(e.target.checked)}
+                          aria-label="Auto-Schedule Wish"
+                        />
+                        <div className="toggle-track" />
+                        <div className="toggle-thumb" />
+                      </label>
+                      <div>
+                        <div style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                          Auto-Schedule Wish
+                        </div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                          Automatically approve &amp; queue announcement every year at {manualReleaseTime || announcementTime || '09:00'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      id="manual-bday-submit-btn"
+                      className="btn btn-primary btn-sm"
+                      onClick={handleManualAddBirthday}
+                      disabled={manualSaveStatus === 'saving' || manualTransforming}
+                    >
+                      {manualSaveStatus === 'saving'
+                        ? '⏳ Saving...'
+                        : manualAutoSchedule
+                        ? '🎂 Save & Auto-Schedule'
+                        : '💾 Save Birthday'}
+                    </button>
+                  </div>
+
+                  {manualFeedback && (
+                    <div
+                      style={{
+                        fontSize: '0.8125rem',
+                        color: manualSaveStatus === 'error' ? 'var(--danger)' : 'var(--success)',
+                        fontWeight: 500,
+                      }}
+                    >
+                      {manualFeedback}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <h4 style={{ margin: '0 0 0.75rem', color: 'var(--text-primary)' }}>
+                    Upcoming Scheduled Birthdays
+                  </h4>
+
+                  {queueLoading ? (
+                    <div style={{ display: 'flex', justifyContent: 'center', padding: '3rem' }}>
+                      <div className="spinner" style={{ width: 28, height: 28 }} />
+                    </div>
+                  ) : queue.length === 0 ? (
+                    <div style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-muted)', background: 'rgba(255,255,255,0.02)', borderRadius: 'var(--radius-md)' }}>
+                      🎉 No upcoming birthdays scheduled yet. Add one above!
+                    </div>
+                  ) : (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1.25rem' }}>
+                      {queue.map((item) => {
+                        const id = item.id;
+                        const isTransforming = transformingIds[id] || false;
+                        const status = cardStatus[id] || 'idle';
+                        const isItemApproved = item.is_approved;
+
+                        return (
+                          <div key={id} style={{ border: isItemApproved ? '1px solid rgba(16,185,129,0.3)' : '1px solid var(--border-subtle)', background: 'rgba(255,255,255,0.01)', borderRadius: 'var(--radius-md)', padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                            
+                            {/* Card Header: User Info & Status Badges */}
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.75rem', flexWrap: 'wrap' }}>
+                              <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', minWidth: '220px', flex: '1 1 auto' }}>
+                                <div style={{ fontSize: '1.5rem', flexShrink: 0 }}>👤</div>
+                                <div>
+                                  <div style={{ fontWeight: 600, color: 'var(--text-primary)', wordBreak: 'break-all' }}>
+                                    User Mention: <code style={{ color: 'var(--accent-primary)', fontSize: '0.85rem' }}>&lt;@{item.user_id}&gt;</code>
+                                  </div>
+                                  <div style={{ fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
+                                    In-Game Name (IGN): <strong style={{ color: 'var(--text-secondary)' }}>{item.ign || 'N/A'}</strong> · Date: <strong style={{ color: 'var(--text-secondary)' }}>{new Date(`${item.target_date}T00:00:00Z`).toLocaleDateString(undefined, { month: 'long', day: 'numeric', timeZone: 'UTC' })}</strong>
+                                  </div>
                                 </div>
-                                <div style={{ fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
-                                  In-Game Name (IGN): <strong style={{ color: 'var(--text-secondary)' }}>{item.ign || 'N/A'}</strong> · Date: <strong style={{ color: 'var(--text-secondary)' }}>{new Date(item.target_date).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}</strong>
-                                </div>
+                              </div>
+
+                              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', flexShrink: 0 }}>
+                                {item.admin_alert_sent ? (
+                                  <span className="badge" style={{ background: 'rgba(59,130,246,0.15)', color: '#60A5FA', border: '1px solid rgba(59,130,246,0.3)', fontSize: '0.72rem', padding: '0.15rem 0.4rem', whiteSpace: 'nowrap' }}>
+                                    🔔 Admin Alert Sent
+                                  </span>
+                                ) : (
+                                  <span className="badge" style={{ background: 'rgba(234,179,8,0.15)', color: '#FACC15', border: '1px solid rgba(234,179,8,0.3)', fontSize: '0.72rem', padding: '0.15rem 0.4rem', whiteSpace: 'nowrap' }}>
+                                    ⏳ Alert Pending
+                                  </span>
+                                )}
+                                {isItemApproved && (
+                                  <span className="badge badge-active" style={{ background: 'rgba(16,185,129,0.15)', color: '#10B981', border: '1px solid rgba(16,185,129,0.3)', fontSize: '0.72rem', padding: '0.15rem 0.4rem', whiteSpace: 'nowrap' }}>
+                                    🚀 Approved &amp; Scheduled
+                                  </span>
+                                )}
+                                {item.auto_schedule && (
+                                  <span className="badge" style={{ background: 'rgba(59,130,246,0.15)', color: '#60A5FA', border: '1px solid rgba(59,130,246,0.3)', fontSize: '0.72rem', padding: '0.15rem 0.4rem', whiteSpace: 'nowrap' }}>
+                                    🔁 Yearly Auto-Schedule
+                                  </span>
+                                )}
                               </div>
                             </div>
 
-                            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', flexShrink: 0 }}>
-                              {item.admin_alert_sent ? (
-                                <span className="badge" style={{ background: 'rgba(59,130,246,0.15)', color: '#60A5FA', border: '1px solid rgba(59,130,246,0.3)', fontSize: '0.72rem', padding: '0.15rem 0.4rem', whiteSpace: 'nowrap' }}>
-                                  🔔 Admin Alert Sent
-                                </span>
-                              ) : (
-                                <span className="badge" style={{ background: 'rgba(234,179,8,0.15)', color: '#FACC15', border: '1px solid rgba(234,179,8,0.3)', fontSize: '0.72rem', padding: '0.15rem 0.4rem', whiteSpace: 'nowrap' }}>
-                                  ⏳ Alert Pending
-                                </span>
-                              )}
-                              {isItemApproved && (
-                                <span className="badge badge-active" style={{ background: 'rgba(16,185,129,0.15)', color: '#10B981', border: '1px solid rgba(16,185,129,0.3)', fontSize: '0.72rem', padding: '0.15rem 0.4rem', whiteSpace: 'nowrap' }}>
-                                  🚀 Approved & Scheduled
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Member Traits / Notes Box */}
-                          <div className="form-group" style={{ margin: 0 }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-                              <label className="form-label" style={{ fontSize: '0.75rem', margin: 0, fontWeight: 600 }}>
-                                Member Traits & Notes (Input for AI)
-                              </label>
-                              <button
-                                id={`transform-ai-btn-${id}`}
-                                className="btn btn-secondary btn-sm"
-                                onClick={() => handleTransform(id, originalNotes[id] || '', item.user_id, item.ign)}
+                            {/* Member Traits / Notes Box */}
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                                <label className="form-label" style={{ fontSize: '0.75rem', margin: 0, fontWeight: 600 }}>
+                                  Member Traits &amp; Notes (Input for AI)
+                                </label>
+                                <button
+                                  id={`transform-ai-btn-${id}`}
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => handleTransform(id, originalNotes[id] || '', item.user_id, item.ign || undefined)}
+                                  disabled={isTransforming || status === 'saving'}
+                                  style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                                >
+                                  {isTransforming ? '⏳ Transforming...' : '🤖 Transform with AI'}
+                                </button>
+                              </div>
+                              <textarea
+                                id={`traits-input-${id}`}
+                                className="form-textarea"
+                                rows={2}
+                                placeholder="Type in traits or fun facts (e.g. loves FPS games, always helpful)..."
+                                value={originalNotes[id] || ''}
+                                onChange={(e) => setOriginalNotes(prev => ({ ...prev, [id]: e.target.value }))}
                                 disabled={isTransforming || status === 'saving'}
-                                style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
-                              >
-                                {isTransforming ? '⏳ Transforming...' : '🤖 Transform with AI'}
-                              </button>
-                            </div>
-                            <textarea
-                              id={`traits-input-${id}`}
-                              className="form-textarea"
-                              rows={2}
-                              placeholder="Type in traits or fun facts (e.g. loves FPS games, always helpful)..."
-                              value={originalNotes[id] || ''}
-                              onChange={(e) => setOriginalNotes(prev => ({ ...prev, [id]: e.target.value }))}
-                              disabled={isTransforming || status === 'saving'}
-                              style={{ width: '100%', fontSize: '0.8125rem' }}
-                            />
-                          </div>
-
-                          {/* Polished Draft Message Box */}
-                          <div className="form-group" style={{ margin: 0 }}>
-                            <label className="form-label" style={{ fontSize: '0.75rem', marginBottom: '0.35rem', fontWeight: 600 }}>Edit Draft Message</label>
-                            <textarea
-                              id={`draft-input-${id}`}
-                              className="form-textarea"
-                              rows={3}
-                              placeholder="AI Draft wishes will load here, or type your own greeting..."
-                              value={drafts[id] || ''}
-                              onChange={(e) => setDrafts(prev => ({ ...prev, [id]: e.target.value }))}
-                              disabled={isTransforming || status === 'saving'}
-                              style={{ width: '100%', fontSize: '0.8125rem' }}
-                            />
-                          </div>
-
-                          {/* Action Buttons Footer */}
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.5rem', borderTop: '1px solid var(--border-subtle)', paddingTop: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                              <button
-                                id={`delete-btn-${id}`}
-                                className="btn btn-danger btn-sm"
-                                onClick={() => handleDelete(id)}
-                                disabled={isTransforming || status === 'saving'}
-                                style={{ padding: '0.25rem 0.6rem' }}
-                              >
-                                🗑️ Dismiss
-                              </button>
-
-                              <button
-                                id={`alert-btn-${id}`}
-                                className="btn btn-secondary btn-sm"
-                                onClick={() => handleSendAdminAlert(id)}
-                                disabled={isTransforming || status === 'saving'}
-                                style={{ border: '1px solid var(--border-subtle)' }}
-                                title="Send Discord admin reminder now"
-                              >
-                                🔔 Send Admin Alert
-                              </button>
-
-                              <button
-                                id={`send-now-btn-${id}`}
-                                className="btn btn-secondary btn-sm"
-                                onClick={() => handleSendNow(id)}
-                                disabled={isTransforming || status === 'saving'}
-                                style={{ border: '1px solid var(--border-subtle)' }}
-                              >
-                                📣 Send Now
-                              </button>
-
-                              <button
-                                id={`approve-btn-${id}`}
-                                className="btn btn-primary btn-sm"
-                                onClick={() => handleApprove(id)}
-                                disabled={isTransforming || status === 'saving'}
-                                style={{ background: isItemApproved ? 'var(--bg-card)' : 'var(--accent-primary)', border: isItemApproved ? '1px solid var(--border-subtle)' : 'none', color: isItemApproved ? 'var(--text-secondary)' : '#ffffff' }}
-                              >
-                                {isItemApproved ? '🚀 Re-Approve Wish' : '🚀 Approve & Schedule'}
-                              </button>
+                                style={{ width: '100%', fontSize: '0.8125rem' }}
+                              />
                             </div>
 
-                            <span style={{ fontSize: '0.8125rem', color: status === 'error' ? 'var(--text-danger)' : 'var(--text-muted)' }}>
-                              {
+                            {/* Polished Draft Message Box */}
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label className="form-label" style={{ fontSize: '0.75rem', marginBottom: '0.35rem', fontWeight: 600 }}>Edit Draft Message</label>
+                              <textarea
+                                id={`draft-input-${id}`}
+                                className="form-textarea"
+                                rows={3}
+                                placeholder="AI Draft wishes will load here, or type your own greeting..."
+                                value={drafts[id] || ''}
+                                onChange={(e) => setDrafts(prev => ({ ...prev, [id]: e.target.value }))}
+                                disabled={isTransforming || status === 'saving'}
+                                style={{ width: '100%', fontSize: '0.8125rem' }}
+                              />
+                            </div>
+
+                            {/* Action Buttons Footer */}
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.5rem', borderTop: '1px solid var(--border-subtle)', paddingTop: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                                <button
+                                  id={`delete-btn-${id}`}
+                                  className="btn btn-danger btn-sm"
+                                  onClick={() => handleDelete(id)}
+                                  disabled={isTransforming || status === 'saving'}
+                                  style={{ padding: '0.25rem 0.6rem' }}
+                                >
+                                  🗑️ Dismiss
+                                </button>
+
+                                <button
+                                  id={`alert-btn-${id}`}
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => handleSendAdminAlert(id)}
+                                  disabled={isTransforming || status === 'saving'}
+                                  style={{ border: '1px solid var(--border-subtle)' }}
+                                  title="Send Discord admin reminder now"
+                                >
+                                  🔔 Send Admin Alert
+                                </button>
+
+                                <button
+                                  id={`send-now-btn-${id}`}
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => handleSendNow(id)}
+                                  disabled={isTransforming || status === 'saving'}
+                                  style={{ border: '1px solid var(--border-subtle)' }}
+                                >
+                                  📣 Send Now
+                                </button>
+
+                                <button
+                                  id={`approve-btn-${id}`}
+                                  className="btn btn-primary btn-sm"
+                                  onClick={() => handleApprove(id)}
+                                  disabled={isTransforming || status === 'saving'}
+                                  style={{ background: isItemApproved ? 'var(--bg-card)' : 'var(--accent-primary)', border: isItemApproved ? '1px solid var(--border-subtle)' : 'none', color: isItemApproved ? 'var(--text-secondary)' : '#ffffff' }}
+                                >
+                                  {isItemApproved ? '🚀 Re-Approve Wish' : '🚀 Approve & Schedule'}
+                                </button>
+                              </div>
+
+                              <span style={{ fontSize: '0.8125rem', color: status === 'error' ? 'var(--text-danger)' : 'var(--text-muted)' }}>
                                 {
-                                  idle: '',
-                                  saving: '⏳ Processing...',
-                                  saved: '✅ Success!',
-                                  error: '❌ Error occurred',
-                                }[status]
-                              }
-                            </span>
-                          </div>
+                                  {
+                                    idle: '',
+                                    saving: '⏳ Processing...',
+                                    saved: '✅ Success!',
+                                    error: '❌ Error occurred',
+                                  }[status]
+                                }
+                              </span>
+                            </div>
 
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}

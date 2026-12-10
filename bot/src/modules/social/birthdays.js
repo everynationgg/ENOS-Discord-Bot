@@ -34,6 +34,17 @@ function getTargetDates(daysAhead = 0) {
 }
 
 /**
+ * Builds a fallback birthday greeting for auto-scheduled members without a custom template.
+ * @param {string} userId
+ * @param {string|null|undefined} ign
+ * @returns {string}
+ */
+function buildDefaultBirthdayWish(userId, ign) {
+  const namePart = ign && ign.trim() ? ` (${ign.trim()})` : '';
+  return `🎂 Happy Birthday <@${userId}>${namePart}! Wishing you an awesome day filled with good vibes and great wins! 🎉`;
+}
+
+/**
  * Cron Job 1: Queue Loader
  * Runs daily at 12:00 AM (midnight) or manual trigger.
  * Scans member_birthdays for birthdays in 3 days, loads into queue.
@@ -51,6 +62,27 @@ async function loadBirthdayQueue(client) {
     if (!activeGuilds || activeGuilds.length === 0) {
       logger.info('[BIRTHDAYS] No active guilds with birthday system enabled.');
       return;
+    }
+
+    // Load yearly auto-schedule preferences per guild (stored in guild_config.config.auto_schedule_users)
+    /** @type {Record<string, Record<string, { enabled?: boolean, wish_template?: string }>>} */
+    const autoScheduleByGuild = {};
+    const guildIds = activeGuilds.map((g) => g.guild_id);
+    const { data: birthdayConfigs, error: cfgError } = await supabase
+      .from('guild_config')
+      .select('guild_id, config')
+      .in('guild_id', guildIds)
+      .eq('feature_key', 'birthday');
+
+    if (cfgError) {
+      logger.warn(`[BIRTHDAYS] Could not load auto-schedule configs: ${cfgError.message}`);
+    } else if (Array.isArray(birthdayConfigs)) {
+      for (const row of birthdayConfigs) {
+        const users = row.config && typeof row.config === 'object' ? row.config.auto_schedule_users : null;
+        if (users && typeof users === 'object') {
+          autoScheduleByGuild[row.guild_id] = users;
+        }
+      }
     }
 
     // 2. We look for birthdays matching MM-DD for Today (0d), Tomorrow (1d), 2d, and 3d ahead
@@ -99,6 +131,12 @@ async function loadBirthdayQueue(client) {
           }
 
           // Insert into birthday_queue if not already exists
+          const autoCfg = autoScheduleByGuild[guildId]?.[bday.user_id];
+          const isAutoScheduled = Boolean(autoCfg?.enabled);
+          const initialWish = isAutoScheduled
+            ? (autoCfg?.wish_template?.trim() || buildDefaultBirthdayWish(bday.user_id, bday.ign))
+            : '';
+
           const { error: insertError } = await supabase
             .from('birthday_queue')
             .insert({
@@ -106,8 +144,8 @@ async function loadBirthdayQueue(client) {
               user_id: bday.user_id,
               ign: bday.ign || null,
               target_date: yyyyMmDd,
-              scratchpad_text: '', // Start empty
-              is_approved: false,
+              scratchpad_text: initialWish,
+              is_approved: isAutoScheduled,
               is_sent: false,
               is_dismissed: false,
             });
